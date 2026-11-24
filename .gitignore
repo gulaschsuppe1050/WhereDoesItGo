@@ -1,0 +1,46 @@
+# Gradle
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+
+# Lokale Konfiguration (SDK-Pfad, API-Keys usw.)
+local.properties
+secrets.properties
+
+# Android Studio / IntelliJ
+*.iml
+.idea/*
+!.idea/codeStyles/
+!.idea/runConfigurations/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Build-Artefakte
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+output-metadata.json
+
+# Signing
+*.jks
+*.keystore
+keystore.properties
+
+# Firebase / Google Services (enthält projektspezifische Keys)
+google-services.json
+
+# Logs
+*.log
+
+# Profiling / Heap Dumps
+*.hprof
+
+# Betriebssystem
+.DS_Store
+Thumbs.db
+desktop.ini
