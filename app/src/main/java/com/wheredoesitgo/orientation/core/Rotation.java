@@ -33,4 +33,12 @@ public final class Rotation{
                 m[3] * v.x + m[4] * v.y + m[5] * v.z,
                 m[6] * v.x + m[7] * v.y + m[8] * v.z);
     }
+
+    /** Rotates a vector from world into device coordinates. The inverse of a rotation matrix is its transpose. */
+    public Vec3 applyInverse(Vec3 v){
+        return new Vec3(
+                m[0] * v.x + m[3] * v.y + m[6] * v.z,
+                m[1] * v.x + m[4] * v.y + m[7] * v.z,
+                m[2] * v.x + m[5] * v.y + m[8] * v.z);
+    }
 }

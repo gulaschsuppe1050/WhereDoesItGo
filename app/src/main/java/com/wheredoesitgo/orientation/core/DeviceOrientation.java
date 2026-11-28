@@ -30,4 +30,12 @@ public final class DeviceOrientation{
     public SkyDirection cameraDirection(){
         return SkyDirection.fromVector(toWorld(CAMERA_AXIS));
     }
+
+    /** Turns a direction from world coordinates (true north) into device coordinates. */
+    public Vec3 toDevice(Vec3 world_dir){
+        double c = Math.cos(declination_rad), s = Math.sin(declination_rad);
+        //undo the declination turn (counterclockwise around "up")
+        Vec3 m = new Vec3(world_dir.x * c - world_dir.y * s, world_dir.x * s + world_dir.y * c, world_dir.z);
+        return device_to_magnetic.applyInverse(m);
+    }
 }

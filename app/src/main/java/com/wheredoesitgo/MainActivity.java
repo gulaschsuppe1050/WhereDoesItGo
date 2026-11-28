@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.util.Size;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
+import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,6 +21,7 @@ import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.Preview;
+import androidx.camera.core.ResolutionInfo;
 import androidx.camera.core.UseCaseGroup;
 import androidx.camera.core.ViewPort;
 import androidx.camera.core.ZoomState;
@@ -34,14 +36,21 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.wheredoesitgo.orientation.CameraSensorReader;
+import com.wheredoesitgo.orientation.DebugMap;
 import com.wheredoesitgo.orientation.LocationSource;
 import com.wheredoesitgo.orientation.RotationSensor;
+import com.wheredoesitgo.orientation.core.CameraFov;
+import com.wheredoesitgo.orientation.core.CameraSensor;
 import com.wheredoesitgo.orientation.core.DeviceOrientation;
 import com.wheredoesitgo.orientation.core.Rotation;
 import com.wheredoesitgo.orientation.core.SkyDirection;
+import com.wheredoesitgo.orientation.core.ViewWedge;
 
 import org.opencv.android.OpenCVLoader;
+import org.osmdroid.config.Configuration;
 
+import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +65,8 @@ public class MainActivity extends AppCompatActivity {
     // ##### Camera #####
     private Camera camera; //null until the camera is bound
     private ScaleGestureDetector scale_detector;
+    private Preview preview;            //needed for the stream size
+    private CameraSensor camera_sensor; //null until the camera is bound
 
     // ##### Orientation #####
     private TextView orientation_text;
@@ -83,10 +94,20 @@ public class MainActivity extends AppCompatActivity {
     private ExecutorService analysis_executor;
     private TextView status_text;
 
+    // ##### Debug panel #####
+    private View debug_panel;
+    private DebugMap debug_map;
 
     @Override
     protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
+
+        // ##### Map config #####
+        Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE));
+        Configuration.getInstance().setUserAgentValue(getPackageName()); //OSM blocks requests without a proper user agent
+        Configuration.getInstance().setOsmdroidBasePath(new File(getCacheDir(), "osmdroid")); //app cache, no storage permission needed
+        Configuration.getInstance().setOsmdroidTileCache(new File(getCacheDir(), "osmdroid/tiles"));
+
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_main);
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.ui_layer), (v, insets) -> {
@@ -110,6 +131,13 @@ public class MainActivity extends AppCompatActivity {
         analysis_executor = Executors.newSingleThreadExecutor(); //one thread, frames are analyzed one after another
         status_text = findViewById(R.id.status_text);
 
+        debug_panel = findViewById(R.id.debug_panel);
+        debug_map = new DebugMap(findViewById(R.id.debug_map));
+        findViewById(R.id.debug_button).setOnClickListener(v -> {
+            boolean show = debug_panel.getVisibility() != View.VISIBLE;
+            debug_panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        });
+
         orientation_text = findViewById(R.id.orientation_text);
         rotation_sensor = new RotationSensor(this, this::onRotation);
         location_source = new LocationSource(this, this::onLocation);
@@ -132,13 +160,15 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         rotation_sensor.start();
         if(hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) location_source.start();
+        debug_map.onResume();
     }
 
     @Override
     protected void onPause(){
         super.onPause();
-        rotation_sensor.stop();   //sensors and GPS cost battery, so only while the app is visible
+        rotation_sensor.stop();
         location_source.stop();
+        debug_map.onPause();
     }
 
     // ##### Camera #####
@@ -156,7 +186,7 @@ public class MainActivity extends AppCompatActivity {
 
                 //preview: full resolution, 4:3
                 ResolutionSelector preview_selector = new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build();
-                Preview preview = new Preview.Builder().setResolutionSelector(preview_selector).build();
+                preview = new Preview.Builder().setResolutionSelector(preview_selector).build();
                 preview.setSurfaceProvider(camera_preview.getSurfaceProvider());
 
                 //analysis: also 4:3, limited to about 1280x960
@@ -169,6 +199,7 @@ public class MainActivity extends AppCompatActivity {
 
                 provider.unbindAll(); //release any old binding before binding again
                 camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, use_case_group);
+                camera_sensor = CameraSensorReader.read(camera);
                 observeZoom();
             }catch(ExecutionException | InterruptedException e){
                 Toast.makeText(this, "Camera could not be started", Toast.LENGTH_LONG).show();
@@ -212,7 +243,20 @@ public class MainActivity extends AppCompatActivity {
     private void onRotation(Rotation rotation, int accuracy){
         DeviceOrientation orientation = new DeviceOrientation(rotation, declination_deg);
         SkyDirection dir = orientation.cameraDirection();
-        orientation_text.setText(String.format(Locale.US, "az %5.1f° | el %5.1f°\nsensor %s | decl %.1f°\n%s", dir.azimuth_deg, dir.elevation_deg, accuracyName(accuracy), declination_deg, locationLine()));
+
+        String fov_line = "fov: waiting for camera";
+        ViewWedge wedge = null;
+        CameraFov fov = currentFov();
+        if(fov != null){
+            wedge = ViewWedge.compute(orientation, fov);
+            fov_line = String.format(Locale.US, "fov %4.1f° x %4.1f°\nwedge %s", fov.horizontalDeg(), fov.verticalDeg(), wedge);
+        }
+
+        orientation_text.setText(String.format(Locale.US, "az %5.1f° | el %5.1f°\nsensor %s | decl %.1f°\n%s\n%s", dir.azimuth_deg, dir.elevation_deg, accuracyName(accuracy), declination_deg, locationLine(), fov_line));
+
+        if(debug_panel.getVisibility() == View.VISIBLE && last_location != null){
+            debug_map.update(last_location, wedge); //only while the panel is open, there is nothing to draw without a position
+        }
     }
 
     private void onLocation(Location location){
@@ -235,5 +279,17 @@ public class MainActivity extends AppCompatActivity {
             case SensorManager.SENSOR_STATUS_ACCURACY_LOW: return "LOW";
             default: return "UNRELIABLE";
         }
+    }
+
+    private CameraFov currentFov(){
+        if(camera == null || camera_sensor == null || preview == null) return null;
+        ResolutionInfo resolution_info = preview.getResolutionInfo();
+        ZoomState zoom_state = camera.getCameraInfo().getZoomState().getValue();
+        if(resolution_info == null || zoom_state == null || camera_preview.getHeight() == 0) return null;
+
+        Size stream_size = resolution_info.getResolution();
+        double stream_aspect = Math.max(stream_size.getWidth(), stream_size.getHeight()) / (double) Math.min(stream_size.getWidth(), stream_size.getHeight()); //long / short side
+        double view_aspect = camera_preview.getWidth() / (double) camera_preview.getHeight();
+        return CameraFov.compute(camera_sensor, stream_aspect, zoom_state.getZoomRatio(), view_aspect);
     }
 }
