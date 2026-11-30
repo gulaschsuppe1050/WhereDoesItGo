@@ -36,6 +36,9 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.wheredoesitgo.flights.FlightPoller;
+import com.wheredoesitgo.flights.FlightPollerListener;
+import com.wheredoesitgo.flights.core.FlightSnapshot;
 import com.wheredoesitgo.orientation.CameraSensorReader;
 import com.wheredoesitgo.orientation.DebugMap;
 import com.wheredoesitgo.orientation.LocationSource;
@@ -56,7 +59,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements FlightPollerListener{
     // ##### Views #####
     private PreviewView camera_preview;
     private TextView zoom_text;
@@ -74,6 +77,9 @@ public class MainActivity extends AppCompatActivity {
     private LocationSource location_source;
     private Location last_location;      //null until the first position
     private double declination_deg = 0; //0 until the first position, then from GeomagneticField
+
+    // ##### Flights #####
+    private FlightPoller flight_poller;
 
     // ##### Permission #####
     private final ActivityResultLauncher<String[]> permission_launcher = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), results -> {
@@ -136,11 +142,19 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.debug_button).setOnClickListener(v -> {
             boolean show = debug_panel.getVisibility() != View.VISIBLE;
             debug_panel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if(show){
+                flight_poller.start();
+            }else{
+                flight_poller.stop(); //no queries while the panel is closed, saves credits
+            }
         });
 
         orientation_text = findViewById(R.id.orientation_text);
         rotation_sensor = new RotationSensor(this, this::onRotation);
         location_source = new LocationSource(this, this::onLocation);
+
+        flight_poller = new FlightPoller(getPackageName(), this);
+
         if(!rotation_sensor.isAvailable()) orientation_text.setText("no rotation vector sensor");
 
         if(hasPermission(Manifest.permission.CAMERA) && hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)){
@@ -154,6 +168,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy(){
         super.onDestroy();
         if(analysis_executor != null) analysis_executor.shutdown(); //stop the analysis thread together with the activity
+        flight_poller.shutdown();
     }
     @Override
     protected void onResume(){
@@ -161,6 +176,7 @@ public class MainActivity extends AppCompatActivity {
         rotation_sensor.start();
         if(hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) location_source.start();
         debug_map.onResume();
+        if(debug_panel.getVisibility() == View.VISIBLE) flight_poller.start(); //continue if the panel was open
     }
 
     @Override
@@ -169,6 +185,7 @@ public class MainActivity extends AppCompatActivity {
         rotation_sensor.stop();
         location_source.stop();
         debug_map.onPause();
+        flight_poller.stop(); //no queries in the background
     }
 
     // ##### Camera #####
@@ -263,6 +280,7 @@ public class MainActivity extends AppCompatActivity {
         last_location = location;
         GeomagneticField field = new GeomagneticField((float) location.getLatitude(), (float) location.getLongitude(), (float) location.getAltitude(), location.getTime());
         declination_deg = field.getDeclination(); //angle between true and magnetic north at this place and time, east positive
+        flight_poller.setPosition(location.getLatitude(), location.getLongitude());
     }
 
     private String locationLine(){
@@ -291,5 +309,16 @@ public class MainActivity extends AppCompatActivity {
         double stream_aspect = Math.max(stream_size.getWidth(), stream_size.getHeight()) / (double) Math.min(stream_size.getWidth(), stream_size.getHeight()); //long / short side
         double view_aspect = camera_preview.getWidth() / (double) camera_preview.getHeight();
         return CameraFov.compute(camera_sensor, stream_aspect, zoom_state.getZoomRatio(), view_aspect);
+    }
+
+    // ##### Flights #####
+    @Override
+    public void onFlights(FlightSnapshot snapshot, String credits_remaining){
+        Toast.makeText(this, snapshot.flights.size() + " flights, credits left: " + credits_remaining, Toast.LENGTH_SHORT).show(); //temporary, replaced later
+    }
+
+    @Override
+    public void onFlightError(String message){
+        Toast.makeText(this, "OpenSky: " + message, Toast.LENGTH_SHORT).show();
     }
 }
