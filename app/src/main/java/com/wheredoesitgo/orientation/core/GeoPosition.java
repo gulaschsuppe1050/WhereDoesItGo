@@ -25,6 +25,15 @@ public final class GeoPosition{
         return new GeoPosition(Math.toDegrees(lat2), Math.toDegrees(lon2));
     }
 
+    /** Distance along the earth surface to another point (haversine formula). */
+    public double distanceTo(GeoPosition other){
+        double lat1 = Math.toRadians(lat_deg), lat2 = Math.toRadians(other.lat_deg);
+        double d_lat = lat2 - lat1;
+        double d_lon = Math.toRadians(other.lon_deg - lon_deg);
+        double a = Math.sin(d_lat / 2) * Math.sin(d_lat / 2) + Math.cos(lat1) * Math.cos(lat2) * Math.sin(d_lon / 2) * Math.sin(d_lon / 2);
+        return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(a));
+    }
+
     @Override
     public String toString(){
         return String.format(Locale.US, "%.5f, %.5f", lat_deg, lon_deg);

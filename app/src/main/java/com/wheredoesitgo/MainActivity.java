@@ -36,6 +36,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.wheredoesitgo.flights.FlightListFormatter;
 import com.wheredoesitgo.flights.FlightPoller;
 import com.wheredoesitgo.flights.FlightPollerListener;
 import com.wheredoesitgo.flights.core.FlightSnapshot;
@@ -46,6 +47,7 @@ import com.wheredoesitgo.orientation.RotationSensor;
 import com.wheredoesitgo.orientation.core.CameraFov;
 import com.wheredoesitgo.orientation.core.CameraSensor;
 import com.wheredoesitgo.orientation.core.DeviceOrientation;
+import com.wheredoesitgo.orientation.core.GeoPosition;
 import com.wheredoesitgo.orientation.core.Rotation;
 import com.wheredoesitgo.orientation.core.SkyDirection;
 import com.wheredoesitgo.orientation.core.ViewWedge;
@@ -80,6 +82,8 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
 
     // ##### Flights #####
     private FlightPoller flight_poller;
+    private TextView flight_list_text;
+    private String last_flight_list = ""; //kept to show it together with an error
 
     // ##### Permission #####
     private final ActivityResultLauncher<String[]> permission_launcher = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), results -> {
@@ -148,6 +152,8 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
                 flight_poller.stop(); //no queries while the panel is closed, saves credits
             }
         });
+
+        flight_list_text = findViewById(R.id.flight_list_text);
 
         orientation_text = findViewById(R.id.orientation_text);
         rotation_sensor = new RotationSensor(this, this::onRotation);
@@ -314,11 +320,14 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     // ##### Flights #####
     @Override
     public void onFlights(FlightSnapshot snapshot, String credits_remaining){
-        Toast.makeText(this, snapshot.flights.size() + " flights, credits left: " + credits_remaining, Toast.LENGTH_SHORT).show(); //temporary, replaced later
+        GeoPosition observer = last_location == null ? null : new GeoPosition(last_location.getLatitude(), last_location.getLongitude());
+        last_flight_list = FlightListFormatter.format(snapshot, observer, credits_remaining);
+        flight_list_text.setText(last_flight_list);
+        debug_map.showFlights(snapshot.flights);
     }
 
     @Override
     public void onFlightError(String message){
-        Toast.makeText(this, "OpenSky: " + message, Toast.LENGTH_SHORT).show();
+        flight_list_text.setText("OpenSky: " + message + "\n\n" + last_flight_list); //keep the last list visible
     }
 }
