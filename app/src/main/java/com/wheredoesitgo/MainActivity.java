@@ -36,10 +36,14 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.wheredoesitgo.flights.FlightDetailsClient;
+import com.wheredoesitgo.flights.FlightDetailsListener;
 import com.wheredoesitgo.flights.FlightListFormatter;
 import com.wheredoesitgo.flights.FlightPoller;
 import com.wheredoesitgo.flights.FlightPollerListener;
+import com.wheredoesitgo.flights.core.FlightDetails;
 import com.wheredoesitgo.flights.core.FlightSnapshot;
+import com.wheredoesitgo.flights.core.FlightState;
 import com.wheredoesitgo.orientation.CameraSensorReader;
 import com.wheredoesitgo.orientation.DebugMap;
 import com.wheredoesitgo.orientation.LocationSource;
@@ -61,7 +65,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends AppCompatActivity implements FlightPollerListener{
+public class MainActivity extends AppCompatActivity implements FlightPollerListener, FlightDetailsListener {
     // ##### Views #####
     private PreviewView camera_preview;
     private TextView zoom_text;
@@ -84,6 +88,8 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     private FlightPoller flight_poller;
     private TextView flight_list_text;
     private String last_flight_list = ""; //kept to show it together with an error
+    private FlightDetailsClient flight_details_client;
+    private TextView flight_details_text;
 
     // ##### Permission #####
     private final ActivityResultLauncher<String[]> permission_launcher = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), results -> {
@@ -142,7 +148,10 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
         status_text = findViewById(R.id.status_text);
 
         debug_panel = findViewById(R.id.debug_panel);
-        debug_map = new DebugMap(findViewById(R.id.debug_map));
+        debug_map = new DebugMap(findViewById(R.id.debug_map), this::onFlightClicked);
+        flight_details_text = findViewById(R.id.flight_details_text);
+        flight_details_client = new FlightDetailsClient(getPackageName(), this);
+
         findViewById(R.id.debug_button).setOnClickListener(v -> {
             boolean show = debug_panel.getVisibility() != View.VISIBLE;
             debug_panel.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -175,6 +184,7 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
         super.onDestroy();
         if(analysis_executor != null) analysis_executor.shutdown(); //stop the analysis thread together with the activity
         flight_poller.shutdown();
+        flight_details_client.shutdown();
     }
     @Override
     protected void onResume(){
@@ -329,5 +339,21 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     @Override
     public void onFlightError(String message){
         flight_list_text.setText("OpenSky: " + message + "\n\n" + last_flight_list); //keep the last list visible
+    }
+
+    private void onFlightClicked(FlightState state){
+        flight_details_text.setText(state.name() + "\nloading route...");
+        flight_details_client.request(state);
+    }
+
+    @Override
+    public void onFlightDetails(FlightDetails details){
+        String route = details.route == null ? "route unknown" : details.route.toString();
+        flight_details_text.setText(details.state.name() + "\n" + route);
+    }
+
+    @Override
+    public void onFlightDetailsError(FlightState state, String message){
+        flight_details_text.setText(state.name() + "\nerror: " + message);
     }
 }

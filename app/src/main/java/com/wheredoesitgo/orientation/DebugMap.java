@@ -42,9 +42,14 @@ public class DebugMap{
 
     private final FolderOverlay flights_folder = new FolderOverlay();
     private final Drawable flight_icon;
+    private final FlightClickListener flight_click_listener;
+    private final Drawable selected_icon;
+    private String selected_icao24 = "";                    //aircraft that was tapped last
+    private List<FlightState> last_flights = new ArrayList<>(); //needed to redraw right after a tap
 
-    public DebugMap(MapView map_view){
+    public DebugMap(MapView map_view, FlightClickListener flightClickListener){
         this.map_view = map_view;
+        flight_click_listener = flightClickListener;
         map_view.setTileSource(TileSourceFactory.MAPNIK); //standard OpenStreetMap style
         map_view.setMultiTouchControls(true);             //pinch to zoom the map
         map_view.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER); //no +/- buttons
@@ -55,6 +60,7 @@ public class DebugMap{
         wedge_polygon.getOutlinePaint().setColor(Color.RED);
         wedge_polygon.getOutlinePaint().setStrokeWidth(3);
         wedge_polygon.setEnabled(false); //hidden until there is a wedge
+        wedge_polygon.setOnClickListener((clicked_polygon, clicked_map, clicked_point) -> false); //not handled: no bubble, the tap goes on to the map
         map_view.getOverlays().add(wedge_polygon);
 
         map_view.getOverlays().add(flights_folder);  //aircraft above the wedge
@@ -64,6 +70,7 @@ public class DebugMap{
         map_view.getOverlays().add(position_marker);
 
         flight_icon = ContextCompat.getDrawable(map_view.getContext(), R.drawable.flight_dot);
+        selected_icon = ContextCompat.getDrawable(map_view.getContext(), R.drawable.flight_dot_selected);
     }
 
     public void update(Location location, @Nullable ViewWedge wedge){
@@ -91,30 +98,44 @@ public class DebugMap{
     }
 
     /** Replaces the aircraft on the map. Only aircraft in the air with a position are shown. */
+    /** Replaces the aircraft on the map. Only aircraft in the air with a position are shown. */
     public void showFlights(List<FlightState> flights){
+        last_flights = flights;
         flights_folder.getItems().clear();
         for(FlightState f : flights){
             if(!f.hasPosition() || f.on_ground) continue;
             GeoPosition pos = new GeoPosition(f.lat_deg, f.lon_deg);
+            boolean selected = f.icao24.equals(selected_icao24);
 
             if(!Double.isNaN(f.track_deg) && !Double.isNaN(f.velocity_ms)){
                 Polyline heading_line = new Polyline(map_view);
                 heading_line.setPoints(Arrays.asList(toGeoPoint(pos), toGeoPoint(pos.destination(f.track_deg, f.velocity_ms * HEADING_LINE_S))));
-                heading_line.getOutlinePaint().setColor(0xFF0057FF); //same blue as the dot
+                heading_line.getOutlinePaint().setColor(selected ? 0xFFFFEB3B : 0xFF0057FF); //yellow if selected, else blue
                 heading_line.getOutlinePaint().setStrokeWidth(4);
+                heading_line.setOnClickListener((clicked_line, clicked_map, clicked_point) -> {
+                    selectFlight(f);
+                    return true; //handled, so no empty default bubble
+                });
                 flights_folder.add(heading_line);
             }
 
             Marker marker = new Marker(map_view);
             marker.setPosition(toGeoPoint(pos));
-            marker.setIcon(flight_icon);
-            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); //dot centered on the position
-            marker.setTitle(f.name());//shown when tapping the dot
+            marker.setIcon(selected ? selected_icon : flight_icon);
+            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            marker.setOnMarkerClickListener((clicked_marker, clicked_map) -> {
+                selectFlight(f);
+                return true; //handled, so no default bubble
+            });
             flights_folder.add(marker);
         }
         map_view.invalidate();
     }
-
+    private void selectFlight(FlightState f){
+        selected_icao24 = f.icao24;
+        map_view.post(() -> showFlights(last_flights)); //redraw so the dot turns yellow, but not while the map is still handling the tap
+        flight_click_listener.onFlightClicked(f);
+    }
     public void onResume(){
         map_view.onResume();
     }

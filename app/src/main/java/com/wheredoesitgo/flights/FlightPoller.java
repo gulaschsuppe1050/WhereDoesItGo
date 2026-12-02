@@ -6,9 +6,6 @@ import android.os.Looper;
 import com.wheredoesitgo.flights.core.FlightSnapshot;
 import com.wheredoesitgo.flights.core.OpenSkyApi;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.Executors;
@@ -82,7 +79,7 @@ public class FlightPoller{
                     return;
                 }
 
-                FlightSnapshot snapshot = OpenSkyApi.parse(readBody(connection));
+                FlightSnapshot snapshot = OpenSkyApi.parse(HttpUtil.readBody(connection));
                 String credits_text = credits == null ? "?" : credits;
                 ui_handler.post(() -> listener.onFlights(snapshot, credits_text));
             }finally{
@@ -90,18 +87,6 @@ public class FlightPoller{
             }
         }catch(Exception e){
             postError(e.getClass().getSimpleName() + ": " + e.getMessage()); //e.g. no internet, timeout, broken JSON
-        }
-    }
-
-    private static String readBody(HttpURLConnection connection) throws IOException{
-        try(InputStream in = connection.getInputStream()){
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int n;
-            while((n = in.read(buffer)) != -1){
-                out.write(buffer, 0, n);
-            }
-            return out.toString("UTF-8");
         }
     }
 

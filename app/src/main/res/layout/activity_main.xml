@@ -66,21 +66,38 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1" />
 
-            <ScrollView
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1">
+                android:layout_weight="1"
+                android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/flight_list_text"
+                    android:id="@+id/flight_details_text"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:padding="8dp"
-                    android:text="no flight data yet"
-                    android:textColor="@android:color/white"
+                    android:text="tap an aircraft on the map"
+                    android:textColor="#FFEB3B"
                     android:textSize="10sp" />
-            </ScrollView>
+
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <TextView
+                        android:id="@+id/flight_list_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:padding="8dp"
+                        android:text="no flight data yet"
+                        android:textColor="@android:color/white"
+                        android:textSize="10sp" />
+                </ScrollView>
+            </LinearLayout>
 
         </LinearLayout>
 
