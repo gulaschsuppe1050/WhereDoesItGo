@@ -36,6 +36,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.wheredoesitgo.contrails.core.LineSegment;
 import com.wheredoesitgo.flights.FlightDetailsClient;
 import com.wheredoesitgo.flights.FlightDetailsListener;
 import com.wheredoesitgo.flights.FlightListFormatter;
@@ -44,6 +45,11 @@ import com.wheredoesitgo.flights.FlightPollerListener;
 import com.wheredoesitgo.flights.core.FlightDetails;
 import com.wheredoesitgo.flights.core.FlightSnapshot;
 import com.wheredoesitgo.flights.core.FlightState;
+import com.wheredoesitgo.matching.core.ContrailMatch;
+import com.wheredoesitgo.matching.core.ContrailMatcher;
+import com.wheredoesitgo.matching.core.DetectedContrail;
+import com.wheredoesitgo.matching.core.MatchInput;
+import com.wheredoesitgo.matching.core.TrackHistory;
 import com.wheredoesitgo.orientation.CameraSensorReader;
 import com.wheredoesitgo.orientation.DebugMap;
 import com.wheredoesitgo.orientation.LocationSource;
@@ -57,10 +63,15 @@ import com.wheredoesitgo.orientation.core.SkyDirection;
 import com.wheredoesitgo.orientation.core.ViewWedge;
 
 import org.opencv.android.OpenCVLoader;
+import org.opencv.core.Point;
 import org.osmdroid.config.Configuration;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -114,6 +125,17 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     private View debug_panel;
     private DebugMap debug_map;
 
+    // ##### Matching #####
+    private static final long TRACK_WINDOW_S = 10 * 60; //keep flight positions of the last 10 minutes
+
+    private final TrackHistory track_history = new TrackHistory(TRACK_WINDOW_S);
+    private final ContrailMatcher contrail_matcher = new ContrailMatcher();
+    private final Map<String, String> route_labels = new HashMap<>(); //icao24 -> "VIE -> FRA", "" while loading or unknown
+    private DeviceOrientation last_orientation; //from the last sensor value, null at the start
+    private CameraFov last_fov;
+    private ViewWedge last_wedge;
+    private String selected_icao24 = ""; //aircraft tapped on the map
+
     @Override
     protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
@@ -155,11 +177,6 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
         findViewById(R.id.debug_button).setOnClickListener(v -> {
             boolean show = debug_panel.getVisibility() != View.VISIBLE;
             debug_panel.setVisibility(show ? View.VISIBLE : View.GONE);
-            if(show){
-                flight_poller.start();
-            }else{
-                flight_poller.stop(); //no queries while the panel is closed, saves credits
-            }
         });
 
         flight_list_text = findViewById(R.id.flight_list_text);
@@ -193,6 +210,7 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
         if(hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) location_source.start();
         debug_map.onResume();
         if(debug_panel.getVisibility() == View.VISIBLE) flight_poller.start(); //continue if the panel was open
+        flight_poller.start(); //flights are needed for the matching, not only for the debug panel
     }
 
     @Override
@@ -267,7 +285,7 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     // ##### Results #####
     private void onContrailResult(ContrailResult result){
         runOnUiThread(() -> {
-            contrail_overlay.setResult(result);
+            contrail_overlay.setResult(result, matchContrails(result));
             status_text.setText(String.format(Locale.US, "%d contrails | %d ms | %dx%d", result.contrails.size(), result.processing_ms, result.frame_width, result.frame_height));
         });
     }
@@ -284,6 +302,10 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
             wedge = ViewWedge.compute(orientation, fov);
             fov_line = String.format(Locale.US, "fov %4.1f° x %4.1f°\nwedge %s", fov.horizontalDeg(), fov.verticalDeg(), wedge);
         }
+
+        last_orientation = orientation;
+        last_fov = fov;
+        last_wedge = wedge;
 
         orientation_text.setText(String.format(Locale.US, "az %5.1f° | el %5.1f°\nsensor %s | decl %.1f°\n%s\n%s", dir.azimuth_deg, dir.elevation_deg, accuracyName(accuracy), declination_deg, locationLine(), fov_line));
 
@@ -330,6 +352,7 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     // ##### Flights #####
     @Override
     public void onFlights(FlightSnapshot snapshot, String credits_remaining){
+        track_history.add(snapshot);
         GeoPosition observer = last_location == null ? null : new GeoPosition(last_location.getLatitude(), last_location.getLongitude());
         last_flight_list = FlightListFormatter.format(snapshot, observer, credits_remaining);
         flight_list_text.setText(last_flight_list);
@@ -342,18 +365,69 @@ public class MainActivity extends AppCompatActivity implements FlightPollerListe
     }
 
     private void onFlightClicked(FlightState state){
+        selected_icao24 = state.icao24;
         flight_details_text.setText(state.name() + "\nloading route...");
         flight_details_client.request(state);
     }
 
     @Override
     public void onFlightDetails(FlightDetails details){
-        String route = details.route == null ? "route unknown" : details.route.toString();
-        flight_details_text.setText(details.state.name() + "\n" + route);
+        if(details.route != null){
+            route_labels.put(details.state.icao24, details.route.origin.code() + " -> " + details.route.destination.code()); //for the contrail labels
+        }
+        if(details.state.icao24.equals(selected_icao24)){ //only if this aircraft was tapped on the map
+            String route = details.route == null ? "route unknown" : details.route.toString();
+            flight_details_text.setText(details.state.name() + "\n" + route);
+        }
     }
 
     @Override
     public void onFlightDetailsError(FlightState state, String message){
-        flight_details_text.setText(state.name() + "\nerror: " + message);
+        if(state.icao24.equals(selected_icao24)){
+            flight_details_text.setText(state.name() + "\nerror: " + message);
+        }
+    }
+
+    // ##### Matching #####
+    /** One label per contrail: "CALLSIGN (VIE -> FRA)", or "" if no flight fits. */
+    private List<String> matchContrails(ContrailResult result){
+        List<String> labels = new ArrayList<>();
+        MatchInput input = buildMatchInput(result);
+        if(input == null) return labels; //not ready or no contrails
+
+        for(ContrailMatch match : contrail_matcher.match(input)){
+            labels.add(match.flight == null ? "" : labelFor(match.flight));
+        }
+        return labels;
+    }
+
+    /** @return null if something is still missing (sensor, camera, GPS) or there is no contrail */
+    private MatchInput buildMatchInput(ContrailResult result){
+        if(result.contrails.isEmpty()) return null;
+        if(last_orientation == null || last_fov == null || last_wedge == null || last_location == null) return null;
+
+        List<DetectedContrail> contrails = new ArrayList<>();
+        for(int i = 0; i < result.contrails.size(); i++){
+            LineSegment line = result.contrails.get(i);
+            Point front = result.fronts.get(i);
+            double front_x = front == null ? Double.NaN : front.x;
+            double front_y = front == null ? Double.NaN : front.y;
+            contrails.add(new DetectedContrail(line.x1, line.y1, line.x2, line.y2, front_x, front_y));
+        }
+
+        GeoPosition observer = new GeoPosition(last_location.getLatitude(), last_location.getLongitude());
+        long time_s = System.currentTimeMillis() / 1000;
+        return new MatchInput(time_s, observer, last_location.getAltitude(), last_orientation, last_fov, last_wedge, result.frame_width, result.frame_height, contrails, track_history.tracks());
+    }
+
+    /** "CALLSIGN (VIE -> FRA)" if the route is known, else only the callsign. Loads the route once per aircraft. */
+    private String labelFor(FlightState flight){
+        String route = route_labels.get(flight.icao24);
+        if(route == null){
+            route_labels.put(flight.icao24, ""); //mark as requested, so the route is loaded only once
+            flight_details_client.request(flight);
+            return flight.name();
+        }
+        return route.isEmpty() ? flight.name() : flight.name() + " (" + route + ")";
     }
 }

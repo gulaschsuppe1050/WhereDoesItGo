@@ -25,4 +25,9 @@ public final class AirportInfo{
         String code = iata.isEmpty() ? icao : iata;
         return municipality.isEmpty() ? code : code + " " + municipality;
     }
+
+    /** IATA code if known (e.g. VIE), else ICAO code (e.g. LOWW). */
+    public String code(){
+        return iata.isEmpty() ? icao : iata;
+    }
 }
