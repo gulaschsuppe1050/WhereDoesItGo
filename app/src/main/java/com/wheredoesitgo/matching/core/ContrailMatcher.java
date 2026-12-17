@@ -2,6 +2,7 @@ package com.wheredoesitgo.matching.core;
 
 import com.wheredoesitgo.flights.core.FlightState;
 import com.wheredoesitgo.orientation.core.GeoPosition;
+import com.wheredoesitgo.orientation.core.SkyDirection;
 import com.wheredoesitgo.orientation.core.Vec3;
 
 import java.util.ArrayList;
@@ -13,6 +14,8 @@ public class ContrailMatcher{
     // ##### Settings #####
     private static final double WEIGHT_DISTANCE = 1.0;
     private static final double WEIGHT_HEADING = 1.0;
+    private static final double WEIGHT_ANGLE = 1.0;
+    private static final double ANGLE_HALF_SCORE_DEG = 12; //angle score is 0.5 at this angle
     private static final double DISTANCE_HALF_SCORE_M = 15_000; //distance score is 0.5 at this distance
     private static final double MAX_HEADING_DIFF_DEG = 45;     //heading score is 0 from this difference on
     private static final double UNKNOWN_SCORE = 0.5;           //neutral score if a factor cannot be computed
@@ -43,7 +46,7 @@ public class ContrailMatcher{
         if(best == null){
             return new ContrailMatch(contrail, null, 0, "no candidate", all);
         }
-        String note = String.format(Locale.US, "%d cand | dist %.1f km (%.2f) | hdg %s (%.2f)", all.size(), best.distance_m / 1000, best.distance_score, headingText(best.heading_diff_deg), best.heading_score);
+        String note = String.format(Locale.US, "%d cand | dist %.1f km (%.2f) | hdg %s (%.2f) | ang %.1f° (%.2f)", all.size(), best.distance_m / 1000, best.distance_score, headingText(best.heading_diff_deg), best.heading_score, best.angle_deg, best.angle_score);
         return new ContrailMatch(contrail, best.flight, best.total, note, all);
     }
     /** @return all partial scores of the flight, or null if the flight cannot be the contrail */
@@ -51,13 +54,15 @@ public class ContrailMatcher{
         double altitude_m = altitudeOf(f);
         if(Double.isNaN(altitude_m)) return null;
 
+        GeoPosition aircraft = predictPosition(f, input.time_s); //where the aircraft is now, not where OpenSky saw it
+
         //1. distance: estimated contrail position compared to the aircraft position
         if(f.geo_altitude_m < 5_000) return null;//flights under 5000m don't even form contrails
         double point_x = contrail.hasFront() ? contrail.front_x : (contrail.x1 + contrail.x2) / 2; //front, else middle of the line
         double point_y = contrail.hasFront() ? contrail.front_y : (contrail.y1 + contrail.y2) / 2;
         GeoPosition estimate = estimatePosition(input, point_x, point_y, altitude_m);
         if(estimate == null) return null;
-        double distance_m = estimate.distanceTo(new GeoPosition(f.lat_deg, f.lon_deg));
+        double distance_m = estimate.distanceTo(aircraft);
         double distance_score = 1 / (1 + distance_m / DISTANCE_HALF_SCORE_M);
 
         //2. heading: direction of the contrail compared to the direction of the aircraft
@@ -67,13 +72,19 @@ public class ContrailMatcher{
             heading_score = Math.max(0, 1 - heading_diff_deg / MAX_HEADING_DIFF_DEG);
         }
 
+        //3. angle in the sky between the contrail front and the aircraft
+        SkyDirection front_dir = ImageGeometry.pixelToSky(input, point_x, point_y);
+        SkyDirection aircraft_dir = SkyGeometry.directionTo(input.observer, input.observer_alt_m, aircraft.lat_deg, aircraft.lon_deg, altitude_m);
+        double angle_deg = SkyGeometry.angularDistance(front_dir, aircraft_dir);
+        double angle_score = 1 / (1 + angle_deg / ANGLE_HALF_SCORE_DEG);
+
         //total: weighted mean of all partial scores (0 if one score is below DISCARD_WHEN_SCORE_LOWER_THAN)
-        double total = (WEIGHT_DISTANCE * distance_score + WEIGHT_HEADING * heading_score) / (WEIGHT_DISTANCE + WEIGHT_HEADING);
-        if(distance_score < LOW_SCORE_THRESHOLD || heading_score < LOW_SCORE_THRESHOLD){
+        double total = (WEIGHT_DISTANCE * distance_score + WEIGHT_HEADING * heading_score + WEIGHT_ANGLE * angle_score) / (WEIGHT_DISTANCE + WEIGHT_HEADING + WEIGHT_ANGLE);
+        if(distance_score < LOW_SCORE_THRESHOLD || heading_score < LOW_SCORE_THRESHOLD || angle_score < LOW_SCORE_THRESHOLD){
             total *= LOW_SCORE_PENALTY;//one clearly bad factor makes the whole candidate unlikely
         }
         if(total < MIN_CANDIDATE_SCORE) return null; //too unlikely, not a candidate at all
-        return new CandidateScore(f, distance_m, distance_score, heading_diff_deg, heading_score, total);
+        return new CandidateScore(f, distance_m, distance_score, heading_diff_deg, heading_score, angle_deg, angle_score, total);
     }
 
     // ##### Heading #####
@@ -139,5 +150,14 @@ public class ContrailMatcher{
     /** Altitude of a flight: GPS altitude if known, else barometric. NaN if both are unknown. */
     private static double altitudeOf(FlightState f){
         return Double.isNaN(f.geo_altitude_m) ? f.baro_altitude_m : f.geo_altitude_m;
+    }
+    /** Where the aircraft should be at the given time, extrapolated from its last known position. */
+    public static GeoPosition predictPosition(FlightState f, long now_s){
+        GeoPosition last = new GeoPosition(f.lat_deg, f.lon_deg);
+        long position_time_s = f.position_time_s > 0 ? f.position_time_s : f.last_contact_s;
+        if(position_time_s <= 0 || Double.isNaN(f.track_deg) || Double.isNaN(f.velocity_ms)) return last; //cannot extrapolate
+
+        long age_s = Math.max(0, now_s - position_time_s);
+        return last.destination(f.track_deg, f.velocity_ms * age_s);
     }
 }

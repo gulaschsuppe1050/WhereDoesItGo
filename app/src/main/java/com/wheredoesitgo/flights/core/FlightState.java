@@ -16,11 +16,13 @@ public final class FlightState{
     public final double velocity_ms;     //ground speed
     public final double track_deg;       //direction over ground, 0 = north, clockwise
     public final double vertical_rate_ms;
+    public final long position_time_s; //unix time of the position, 0 if unknown
 
-    public FlightState(String icao24, String callsign, String origin_country, long last_contact_s, double lat_deg, double lon_deg, double baro_altitude_m, double geo_altitude_m, boolean on_ground, double velocity_ms, double track_deg, double vertical_rate_ms){
+    public FlightState(String icao24, String callsign, String origin_country, long position_time_s, long last_contact_s, double lat_deg, double lon_deg, double baro_altitude_m, double geo_altitude_m, boolean on_ground, double velocity_ms, double track_deg, double vertical_rate_ms){
         this.icao24 = icao24;
         this.callsign = callsign;
         this.origin_country = origin_country;
+        this.position_time_s = position_time_s;
         this.last_contact_s = last_contact_s;
         this.lat_deg = lat_deg;
         this.lon_deg = lon_deg;

@@ -42,6 +42,7 @@ public final class OpenSkyApi{
                 s.getString(0),
                 s.isNull(1) ? "" : s.getString(1).trim(), //callsigns are padded with spaces
                 s.isNull(2) ? "" : s.getString(2),
+                s.isNull(3) ? 0 : s.getLong(3), //time of the position
                 s.isNull(4) ? 0 : s.getLong(4),
                 number(s, 6), //latitude
                 number(s, 5), //longitude, OpenSky has it before latitude

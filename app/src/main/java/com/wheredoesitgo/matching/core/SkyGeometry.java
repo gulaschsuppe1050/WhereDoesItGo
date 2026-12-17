@@ -31,4 +31,12 @@ public final class SkyGeometry{
     public static double angleDiff(double a_deg, double b_deg){
         return ((a_deg - b_deg) % 360 + 540) % 360 - 180;
     }
+
+    /** Angle between two directions in the sky, in degrees (0 = same direction). */
+    public static double angularDistance(SkyDirection a, SkyDirection b){
+        double el_a = Math.toRadians(a.elevation_deg), el_b = Math.toRadians(b.elevation_deg);
+        double d_az = Math.toRadians(a.azimuth_deg - b.azimuth_deg);
+        double cos_angle = Math.sin(el_a) * Math.sin(el_b) + Math.cos(el_a) * Math.cos(el_b) * Math.cos(d_az);
+        return Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, cos_angle)))); //clamp against rounding errors
+    }
 }
