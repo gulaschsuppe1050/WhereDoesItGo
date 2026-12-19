@@ -23,12 +23,18 @@ public class ContrailMatcher{
     private static final double LOW_SCORE_PENALTY = 0.5;    //... the total is multiplied by this
     private static final double MIN_CANDIDATE_SCORE = 0.5; //candidates with a lower total are rejected
 
+    // ##### Stability over frames #####
+    private static final int VOTE_FRAMES = 30;         //decide by the last 15 frames of a contrail
+    private static final int MAX_MISSING_FRAMES = 30;  //forget a contrail that was not seen for this many frames
+    private static final double MAX_ASSOC_DEG = 5;     //same contrail if its middle moved less than this in the sky
+    private final List<TrackedContrail> tracked = new ArrayList<>(); //contrails of the last frames
+
     public List<ContrailMatch> match(MatchInput input){
         List<ContrailMatch> matches = new ArrayList<>();
         for(DetectedContrail contrail : input.contrails){
             matches.add(matchOne(input, contrail));
         }
-        return matches;
+        return stabilize(input, matches);
     }
 
     private ContrailMatch matchOne(MatchInput input, DetectedContrail contrail){
@@ -159,5 +165,54 @@ public class ContrailMatcher{
 
         long age_s = Math.max(0, now_s - position_time_s);
         return last.destination(f.track_deg, f.velocity_ms * age_s);
+    }
+
+    // ##### Stability over frames #####
+    /** Replaces the result of this frame by the majority of the last frames of the same contrail. */
+    private List<ContrailMatch> stabilize(MatchInput input, List<ContrailMatch> raw){
+        List<TrackedContrail> seen = new ArrayList<>();
+        List<ContrailMatch> stable = new ArrayList<>();
+
+        for(ContrailMatch match : raw){
+            DetectedContrail c = match.contrail;
+            SkyDirection middle = ImageGeometry.pixelToSky(input, (c.x1 + c.x2) / 2, (c.y1 + c.y2) / 2);
+
+            TrackedContrail t = findTracked(middle, seen);
+            if(t == null){ //not seen before
+                t = new TrackedContrail(VOTE_FRAMES);
+                tracked.add(t);
+            }
+            seen.add(t);
+            t.update(middle, match.flight);
+
+            FlightState winner = t.winner();
+            double share = t.votesFor(winner) / (double) t.voteCount(); //how clear the majority is
+            String note = match.note + String.format(Locale.US, " | votes %d/%d", t.votesFor(winner), t.voteCount());
+            stable.add(new ContrailMatch(c, winner, share, note));
+        }
+
+        //forget contrails that were not seen for a while
+        for(TrackedContrail t : tracked){
+            if(!seen.contains(t)){
+                t.missed();
+            }
+        }
+        tracked.removeIf(t -> t.getMissingFrames() > MAX_MISSING_FRAMES);
+        return stable;
+    }
+
+    /** @return the closest contrail of the last frames that is not taken yet, or null if none is close enough */
+    private TrackedContrail findTracked(SkyDirection middle, List<TrackedContrail> seen){
+        TrackedContrail best = null;
+        double best_deg = MAX_ASSOC_DEG;
+        for(TrackedContrail t : tracked){
+            if(seen.contains(t)) continue; //already matched to another contrail in this frame
+            double deg = SkyGeometry.angularDistance(middle, t.getDirection());
+            if(deg < best_deg){
+                best_deg = deg;
+                best = t;
+            }
+        }
+        return best;
     }
 }
